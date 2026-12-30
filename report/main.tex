@@ -1,0 +1,249 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\title{California Hospital Readmissions Report}
+\author{Gabriel Ngan Pham}
+\date{December 30, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report studies excess readmission ratios in California hospitals using public CMS data. After accounting for condition and county, for-profit hospitals had ratios 0.034 higher than private non-profit hospitals. The difference was consistent across model specifications, but the variables explain very little of the variation between hospitals, so they cannot predict or rank individual hospitals. The findings are exploratory and do not show causation.
+\end{abstract}
+
+\section{Introduction}
+Medicare reduces payments to hospitals with excess readmissions, so knowing where they occur helps target improvement. This report asks which California hospitals have more readmissions than expected, and for which conditions.
+
+The Hospital Readmissions Reduction Program began in October 2012 and caps the payment reduction at 3 percent \cite{cms}. It tracks 30-day unplanned readmissions for six conditions and procedures. Since fiscal year 2019, hospitals have been compared with peers serving a similar share of patients eligible for both Medicare and Medicaid \cite{cms}.
+
+The program has critics. A 2017 KFF brief noted that hospitals can be penalized even when they improve, because performance is judged relative to others \cite{kff}.
+
+\section{Data}
+The analysis joins two public CMS files on the hospital ID:
+\begin{itemize}
+  \item Hospital Readmissions Reduction Program: ratios for discharges from July 2021 to June 2024 \cite{hrrpdata}.
+  \item Hospital General Information: county, hospital type, ownership and star rating \cite{general}.
+\end{itemize}
+The California subset has 1,662 rows covering 277 hospitals. Three hospitals have no match in the general information file.
+
+\section{Methodology}
+The outcome is the excess readmission ratio: predicted divided by expected readmissions. A value above 1 means more readmissions than expected. The analysis followed six steps.
+\begin{enumerate}
+  \item \textbf{Load and clean} in Databricks: filter to California, convert non-numeric entries to missing, and join the two files.
+  \item \textbf{First summary:} average ratio and share of hospitals above 1, by condition.
+  \item \textbf{Exploratory analysis:} missing data, spread of ratios, discharge volume, and differences by ownership, star rating and county.
+  \item \textbf{Regression:} ordinary least squares of the ratio on ownership, condition and county, with standard errors clustered by hospital.
+  \item \textbf{Clustering:} $k$-means on each hospital's heart failure, pneumonia and COPD ratios.
+  \item \textbf{Model selection:} cross-validation, lasso and elastic net.
+\end{enumerate}
+Results describe associations, not causes. Star ratings partly reflect readmissions, so that comparison needs caution.
+
+\section{Results by Condition}
+Pneumonia, heart failure and heart attack have the highest shares of California hospitals above expected, about 60 percent each (Table~\ref{tab:summary}).
+
+\begin{table}[H]
+\centering
+\caption{Excess readmission ratio by condition, California}
+\label{tab:summary}
+\begin{tabular}{lrrr}
+\toprule
+Condition & Hospitals with data & Average ratio & Above expected (\%) \\
+\midrule
+Pneumonia & 239 & 1.0262 & 61.1 \\
+Heart failure & 235 & 1.0171 & 60.0 \\
+Heart attack & 141 & 1.0154 & 59.6 \\
+COPD & 200 & 1.0023 & 51.0 \\
+Heart bypass surgery & 86 & 1.0052 & 48.8 \\
+Hip or knee replacement & 137 & 0.9788 & 42.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The average gaps from 1.0 are small, and a ratio slightly above 1 does not show a meaningful difference.
+
+\section{Exploratory Data Analysis}
+Ratios cluster around 1.0 (Figure~\ref{fig:hist}). Of the 15 values above 1.3 or below 0.75, 13 are for hip and knee replacement, which has the widest spread (Figure~\ref{fig:box}). These values are kept in the data. Of the 1,038 rows with a ratio, 339 have no discharge count, including 6 of these 15. They appear in the histogram but cannot be plotted against discharge volume.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{histogram.png}
+\caption{Distribution of excess readmission ratios, all conditions}
+\label{fig:hist}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{boxplot.png}
+\caption{Excess readmission ratio by condition}
+\label{fig:box}
+\end{figure}
+
+Missing ratios are common for bypass surgery (191 of 277 hospitals), hip and knee replacement (140) and heart attack (136), so results for these conditions are weaker.
+
+For group comparisons, each hospital's ratios were averaged across its conditions. The average falls as the star rating rises (Table~\ref{tab:rating}). This is partly expected, because the rating includes readmission measures.
+
+\begin{table}[H]
+\centering
+\caption{Average ratio by star rating}
+\label{tab:rating}
+\begin{tabular}{lrr}
+\toprule
+Star rating & Hospitals & Average ratio \\
+\midrule
+1 & 29 & 1.048 \\
+2 & 57 & 1.033 \\
+3 & 61 & 1.013 \\
+4 & 65 & 0.989 \\
+5 & 25 & 0.965 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Proprietary (for-profit) hospitals average 1.023 ($n=69$) and private non-profit hospitals 1.000 ($n=102$). In total, 57 hospitals are above expected on four or more conditions.
+
+\textbf{Hypothesis:} for-profit hospitals have higher excess readmission ratios than private non-profit hospitals, after accounting for condition and county. The next section tests it.
+
+\section{Regression Analysis}
+Each observation is one hospital and condition. The model is ordinary least squares with the excess readmission ratio as the outcome and ownership, condition and county as categorical predictors. Private non-profit hospitals are the reference group. Because a hospital appears once for each of its conditions, standard errors are clustered by hospital. Star rating is left out because it partly reflects readmissions. Of the 1,038 rows with a ratio, 1,030 also have ownership and county information. The model was also fitted without hip and knee replacement, which has the widest spread.
+
+\begin{table}[H]
+\centering
+\caption{Difference in ratio compared with private non-profit hospitals}
+\label{tab:reg}
+\small
+\begin{tabular}{lrcrrcr}
+\toprule
+ & \multicolumn{3}{c}{All conditions} & \multicolumn{3}{c}{Without hip/knee} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Ownership & Estimate & 95\% CI & $p$ & Estimate & 95\% CI & $p$ \\
+\midrule
+For-profit & 0.034 & 0.018 to 0.050 & $<0.001$ & 0.030 & 0.016 to 0.043 & $<0.001$ \\
+Government & 0.013 & $-0.004$ to 0.029 & 0.134 & 0.007 & $-0.008$ to 0.023 & 0.359 \\
+Other non-profit & 0.002 & $-0.016$ to 0.020 & 0.823 & 0.004 & $-0.012$ to 0.020 & 0.609 \\
+Physician & 0.002 & $-0.021$ to 0.025 & 0.893 & $-0.011$ & $-0.033$ to 0.011 & 0.329 \\
+\midrule
+Observations & \multicolumn{3}{c}{1,030} & \multicolumn{3}{c}{895} \\
+$R^2$ & \multicolumn{3}{c}{0.125} & \multicolumn{3}{c}{0.185} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The results support the hypothesis. After accounting for condition and county, for-profit hospitals had ratios 0.034 higher than private non-profit hospitals, and the difference remained without hip and knee replacement (0.030). The other ownership groups showed no clear difference, which does not show that they are the same. The physician group has only two hospitals.
+
+The model explains only a small share of the variation, so most differences between hospitals come from factors not included. Residuals are centered on zero with no clear curve or funnel shape, and their distribution is roughly symmetric with longer tails than a normal curve (Figure~\ref{fig:resid}). This is an association and does not show that ownership causes readmissions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{residuals.png}
+\caption{Residuals of the model for all conditions}
+\label{fig:resid}
+\end{figure}
+
+\section{Clustering Analysis}
+$k$-means was used to group hospitals by their heart failure, pneumonia and COPD ratios, the three conditions with the most data. The 200 hospitals with all three were included. The values were not rescaled, since all are ratios on the same scale. Values of $k$ from 2 to 7 were compared (Figure~\ref{fig:k}). The within-cluster sum of squares falls steadily with no clear elbow, so it does not point to a particular $k$. The silhouette score, which measures how well separated the clusters are, was highest at $k=2$ (0.33, compared with 0.25 to 0.28 for larger values). $k=2$ was therefore chosen, although a score this low indicates weak separation.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{kchoice.png}
+\caption{Choosing $k$: within-cluster sum of squares (left) and silhouette score (right)}
+\label{fig:k}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\caption{Average ratio by cluster}
+\label{tab:cluster}
+\begin{tabular}{lrrrr}
+\toprule
+Cluster & Hospitals & Heart failure & Pneumonia & COPD \\
+\midrule
+Higher readmissions & 69 & 1.070 & 1.100 & 1.018 \\
+Lower readmissions & 131 & 0.991 & 0.992 & 0.994 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The clusters differ mainly in heart failure and pneumonia. They touch with no gap (Figure~\ref{fig:cluster}), so they are better read as the upper and lower parts of one continuous group than as two types of hospital. In the higher cluster were 24 of 51 for-profit hospitals (47\%) and 26 of 82 private non-profit hospitals (32\%), a difference that is not statistically significant (chi-square test, $p=0.08$).
+
+\textbf{Stability:} different random starting points gave the same clusters, but the boundary depends on the data. When 200 resamples of the hospitals were clustered, agreement with the original clusters was only moderate (median adjusted Rand index 0.61). One hospital, Oroville, is far above the rest. Without it, the higher cluster grows from 69 to 106 hospitals, and it includes 69\% of for-profit and 49\% of private non-profit hospitals ($p=0.03$). This exclusion was chosen after seeing the results, so the main analysis keeps all hospitals. The cluster memberships should not be used to label individual hospitals.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{clusters.png}
+\caption{Clusters shown by heart failure and pneumonia ratios (COPD not shown)}
+\label{fig:cluster}
+\end{figure}
+
+\section{Model Selection}
+Cross-validation was used to test how well regression models predict hospitals they were not fitted on. Ten folds were split by hospital, so no hospital appeared in both training and test data, and the process was repeated with five different splits. Hospital type was not used, because every hospital in the data is an acute care hospital.
+
+In a first run, the physician-owned group, which has only two hospitals, caused large prediction errors. Physician-owned and other non-profit hospitals were therefore combined into one group, and counties with fewer than five hospitals were combined into ``small counties''. This change was made after seeing the first results.
+
+\begin{table}[H]
+\centering
+\caption{Model comparison, 1,030 observations from 250 hospitals}
+\label{tab:cv}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Variables & In-sample $R^2$ & Cross-validated $R^2$ & RMSE \\
+\midrule
+1. Condition & 5 & 0.028 & 0.013 & 0.0834 \\
+2. + Ownership & 8 & 0.049 & 0.026 & 0.0829 \\
+3. + County & 23 & 0.066 & $-0.007$ & 0.0843 \\
+4. + Ownership $\times$ condition & 38 & 0.080 & $-0.028$ & 0.0851 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Adding ownership improved prediction in all five splits. Adding county or interactions raised the in-sample fit but made predictions worse, which indicates overfitting. A negative value means the model predicts worse than using the overall average.
+
+Lasso and elastic net were then applied to all 38 variables, with the penalty chosen by cross-validation. Both kept for-profit ownership (0.017 and 0.016) and a small additional term for for-profit bypass surgery, and dropped the other ownership groups. Their estimates are shrunk toward zero and are not comparable with the regression estimates. Their cross-validated $R^2$ (0.011 and 0.013, from one split) was not better than that of model 2.
+
+The for-profit estimate changed little with the treatment of county (Table~\ref{tab:spec}).
+
+\begin{table}[H]
+\centering
+\caption{For-profit estimate under different county specifications}
+\label{tab:spec}
+\begin{tabular}{lrcrr}
+\toprule
+County variables & Estimate & 95\% CI & $p$ & $R^2$ \\
+\midrule
+None & 0.030 & 0.014 to 0.046 & $<0.001$ & 0.049 \\
+Small counties combined & 0.033 & 0.017 to 0.049 & $<0.001$ & 0.066 \\
+Every county & 0.034 & 0.018 to 0.050 & $<0.001$ & 0.125 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Conclusion}
+For-profit hospitals in California had higher excess readmission ratios than private non-profit hospitals. The difference of about 0.03 appeared in the regression under each treatment of county, remained without hip and knee replacement, and was selected by lasso and elastic net. Clustering showed no distinct types of hospital. Ownership, condition and county explain little of the variation, so most of the differences between hospitals remain unexplained.
+
+\subsection*{Limitations}
+\begin{itemize}
+  \item The results are associations. They do not show that ownership causes readmissions.
+  \item The hypothesis was formed from the same data used to test it.
+  \item Patient income, staffing and access to follow-up care are not in the data.
+  \item Many hospitals have missing ratios, especially for bypass surgery, hip and knee replacement and heart attack.
+  \item The data cover one state and one reporting period.
+\end{itemize}
+
+\subsection*{Next steps}
+Testing the same hypothesis in another state would show whether the result holds on data that did not suggest it.
+
+\begin{thebibliography}{9}
+\bibitem{cms} Centers for Medicare \& Medicaid Services. \href{https://www.cms.gov/medicare/payment/prospective-payment-systems/acute-inpatient-pps/hospital-readmissions-reduction-program-hrrp}{Hospital Readmissions Reduction Program}. Accessed December 29, 2026.
+\bibitem{kff} Boccuti, C. and Casillas, G. (2017). \href{https://www.kff.org/medicare/issue-brief/aiming-for-fewer-hospital-u-turns-the-medicare-hospital-readmission-reduction-program/}{Aiming for Fewer Hospital U-turns: The Medicare Hospital Readmission Reduction Program}. Kaiser Family Foundation. Accessed December 29, 2026.
+\bibitem{hrrpdata} Centers for Medicare \& Medicaid Services. \href{https://data.cms.gov/provider-data/dataset/9n3s-kdb3}{Hospital Readmissions Reduction Program data}. Downloaded December 29, 2026.
+\bibitem{general} Centers for Medicare \& Medicaid Services. \href{https://data.cms.gov/provider-data/dataset/xubh-q36u}{Hospital General Information}. Downloaded December 29, 2026.
+\end{thebibliography}
+
+\end{document}
